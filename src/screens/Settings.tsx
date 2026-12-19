@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { db, newId, saveSettings, type Rate, type Settings } from "../db";
 import { useSettings } from "../hooks";
-import { blobToDataURL } from "../photos";
+import { blobToDataURL, testPhotoReader } from "../photos";
 import { downloadBlob } from "../share";
 import { fmtMoney, parseAmount, todayISO } from "../util";
 import { Confirm, useToast } from "../components/ui";
@@ -95,6 +95,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
           />
         </label>
         <p className="hint">Your helper gives you this code once. It lets the app read your photos.</p>
+        <TestReader code={s.accessCode} />
       </section>
 
       {dirty && (
@@ -108,6 +109,26 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
       <h2 className="section">Keep your data safe</h2>
       <Backup onToast={toast.show} />
       {toast.node}
+    </div>
+  );
+}
+
+function TestReader({ code }: { code: string }) {
+  const [state, setState] = useState<"idle" | "busy" | "ok" | string>("idle");
+  return (
+    <div>
+      <button
+        className="btn"
+        disabled={state === "busy"}
+        onClick={async () => {
+          setState("busy");
+          setState((await testPhotoReader(code)) ?? "ok");
+        }}
+      >
+        {state === "busy" ? "Checking…" : "Test the photo reader"}
+      </button>
+      {state === "ok" && <p className="hint" style={{ color: "var(--good)", fontWeight: 700 }}>✓ The photo reader works.</p>}
+      {state !== "idle" && state !== "busy" && state !== "ok" && <p className="error">{state}</p>}
     </div>
   );
 }

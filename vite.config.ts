@@ -3,6 +3,8 @@ import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
+  // Vite's default only supports iOS 16.4+; go back to iOS 13 so older iPhones can open the app.
+  build: { target: ["es2019", "safari13", "ios13"] },
   plugins: [
     react(),
     VitePWA({
