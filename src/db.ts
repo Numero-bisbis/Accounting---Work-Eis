@@ -5,7 +5,7 @@ export type StatementStatus = "open" | "sent";
 export interface Statement {
   id: string;
   number: number; // 1, 2, 3 ... printed on the statement
-  name: string; // e.g. "December 2026"
+  name: string; // custom name; empty = named after its dates
   createdAt: number;
   status: StatementStatus;
   sentAt?: number;
@@ -90,6 +90,17 @@ class AppDB extends Dexie {
       photos: "id",
       kv: "key",
     });
+    // v2: invoices can run across months, so open ones are named after their dates.
+    this.version(2)
+      .stores({})
+      .upgrade((tx) =>
+        tx
+          .table("statements")
+          .toCollection()
+          .modify((st: Statement) => {
+            if (st.status === "open") st.name = "";
+          }),
+      );
   }
 }
 
@@ -109,10 +120,6 @@ export async function saveSettings(s: Settings) {
   await db.kv.put({ key: "settings", value: s });
 }
 
-export function monthName(d = new Date()) {
-  return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-}
-
 /** There is always exactly one open statement. Creates it if missing. */
 export async function ensureOpenStatement(): Promise<Statement> {
   return db.transaction("rw", db.statements, async () => {
@@ -122,7 +129,7 @@ export async function ensureOpenStatement(): Promise<Statement> {
     const st: Statement = {
       id: newId(),
       number: (last?.number ?? 0) + 1,
-      name: monthName(),
+      name: "",
       createdAt: Date.now(),
       status: "open",
       workPaid: false,
@@ -142,4 +149,21 @@ export async function askPersistentStorage() {
   } catch {
     /* not supported */
   }
+}
+
+/** "3 Dec 2026 – 15 Jan 2027", from the dates of an invoice's hours and receipts. */
+export function dateRangeName(dates: string[]): string {
+  const ds = dates.filter(Boolean).sort();
+  if (!ds.length) return "";
+  const f = (s: string, withYear: boolean) => {
+    const [y, m, d] = s.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, withYear ? { day: "numeric", month: "short", year: "numeric" } : { day: "numeric", month: "short" });
+  };
+  const a = ds[0], b = ds[ds.length - 1];
+  if (a === b) return f(a, true);
+  return `${f(a, a.slice(0, 4) !== b.slice(0, 4))} – ${f(b, true)}`;
+}
+
+export function invoiceTitle(st: Statement, dates: string[]): string {
+  return st.name || dateRangeName(dates) || "New invoice";
 }

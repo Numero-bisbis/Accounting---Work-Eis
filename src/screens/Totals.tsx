@@ -3,6 +3,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, type Statement } from "../db";
 import { useSettings } from "../hooks";
 import { entryAmount, fmtHours, fmtMoney, round2 } from "../util";
+import { CaretLeft, CaretRight } from "@phosphor-icons/react";
+import { NavBar, Row, Section } from "../components/ui";
 
 type Bucket = { paid: number; waiting: number; notYet: number };
 const empty = (): Bucket => ({ paid: 0, waiting: 0, notYet: 0 });
@@ -59,66 +61,59 @@ export function TotalsScreen() {
   const money = (n: number) => fmtMoney(n, settings.currency);
   const minYear = view.years[0];
   const maxYear = Math.max(view.years[view.years.length - 1], thisYear);
+  const active = view.months.map((m, i) => ({ ...m, i })).filter((m) => m.hours > 0 || m.expenses > 0).reverse();
 
   return (
     <div className="screen">
-      <h1>My totals</h1>
+      <NavBar title="Totals" />
 
       {view.owed > 0 && (
-        <div className="card card-waiting owed">
-          <div className="label">Still owed to you (handed in, not paid yet)</div>
-          <div className="amount big">{money(view.owed)}</div>
+        <div className="card owed-card">
+          <div className="stat-label">Still owed to you</div>
+          <div className="owed-value">{money(view.owed)}</div>
+          <div className="hint">Invoices handed in and not paid yet</div>
         </div>
       )}
 
       <div className="year-nav">
-        <button className="btn btn-round" disabled={year <= minYear} onClick={() => setYear(year - 1)} aria-label="Previous year">
-          ‹
+        <button className="glass-btn" disabled={year <= minYear} onClick={() => setYear(year - 1)} aria-label="Previous year">
+          <CaretLeft size={22} weight="bold" />
         </button>
         <span className="year">{year}</span>
-        <button className="btn btn-round" disabled={year >= maxYear} onClick={() => setYear(year + 1)} aria-label="Next year">
-          ›
+        <button className="glass-btn" disabled={year >= maxYear} onClick={() => setYear(year + 1)} aria-label="Next year">
+          <CaretRight size={22} weight="bold" />
         </button>
       </div>
 
       <div className="two-col">
-        <div className="card">
-          <div className="label">Earned from work</div>
-          <div className="amount big">{money(sum(view.work))}</div>
+        <div className="card big-stat">
+          <div className="stat-label">Earned from work</div>
+          <div className="stat-value big">{money(sum(view.work))}</div>
           <div className="hint">{fmtHours(view.hours)} worked</div>
           <Breakdown b={view.work} money={money} paidWord="Paid" />
         </div>
-        <div className="card">
-          <div className="label">Receipts to be refunded</div>
-          <div className="amount big">{money(sum(view.exp))}</div>
+        <div className="card big-stat">
+          <div className="stat-label">Receipts</div>
+          <div className="stat-value big">{money(sum(view.exp))}</div>
+          <div className="hint">&nbsp;</div>
           <Breakdown b={view.exp} money={money} paidWord="Refunded" />
         </div>
       </div>
 
-      <h2 className="section">Month by month</h2>
-      <table className="table months">
-        <thead>
-          <tr>
-            <th>Month</th>
-            <th className="num">Hours</th>
-            <th className="num">Work</th>
-            <th className="num">Receipts</th>
-          </tr>
-        </thead>
-        <tbody>
-          {view.months.map((m, i) =>
-            m.hours === 0 && m.expenses === 0 ? null : (
-              <tr key={i}>
-                <td>{new Date(year, i, 1).toLocaleDateString(undefined, { month: "long" })}</td>
-                <td className="num">{fmtHours(m.hours)}</td>
-                <td className="num">{money(m.work)}</td>
-                <td className="num">{money(m.expenses)}</td>
-              </tr>
-            ),
-          )}
-        </tbody>
-      </table>
-      {view.months.every((m) => m.hours === 0 && m.expenses === 0) && <p className="empty">Nothing in {year}.</p>}
+      {active.length ? (
+        <Section header="Month by month">
+          {active.map((m) => (
+            <Row
+              key={m.i}
+              title={new Date(year, m.i, 1).toLocaleDateString(undefined, { month: "long" })}
+              subtitle={`${fmtHours(m.hours)} · receipts ${money(m.expenses)}`}
+              detail={<strong>{money(m.work)}</strong>}
+            />
+          ))}
+        </Section>
+      ) : (
+        <p className="hint center">Nothing in {year}.</p>
+      )}
     </div>
   );
 }
@@ -127,16 +122,16 @@ function Breakdown({ b, money, paidWord }: { b: Bucket; money: (n: number) => st
   return (
     <ul className="breakdown">
       <li>
-        <span className="dot dot-paid" />
+        <span className="dot" style={{ background: "var(--p-sys-green)" }} />
         {paidWord}: <strong>{money(b.paid)}</strong>
       </li>
       <li>
-        <span className="dot dot-wait" />
-        Handed in, waiting: <strong>{money(b.waiting)}</strong>
+        <span className="dot" style={{ background: "var(--p-sys-orange)" }} />
+        Waiting: <strong>{money(b.waiting)}</strong>
       </li>
       <li>
-        <span className="dot dot-open" />
-        Not handed in yet: <strong>{money(b.notYet)}</strong>
+        <span className="dot" style={{ background: "var(--p-sys-gray, #8e8e93)" }} />
+        Not invoiced yet: <strong>{money(b.notYet)}</strong>
       </li>
     </ul>
   );
