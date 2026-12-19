@@ -92,6 +92,8 @@ export const scanErrorText: Record<string, string> = {
   busy: "The photo reader is busy. Please try again in a minute.",
   offline: "No internet connection. The photo is saved; you can type the details in.",
   too_big: "The photo is too large. Please try again.",
+  bad_key: "The photo reader's API key is not valid. Your helper needs to fix it on Vercel.",
+  upstream: "The photo reader is not answering right now. Please try again later.",
 };
 
 async function scan<T>(kind: "notebook" | "receipt", blob: Blob, accessCode: string): Promise<T> {
@@ -115,3 +117,16 @@ async function scan<T>(kind: "notebook" | "receipt", blob: Blob, accessCode: str
 export const scanNotebook = (blob: Blob, code: string) =>
   scan<{ entries: NotebookLine[]; note: string }>("notebook", blob, code);
 export const scanReceipt = (blob: Blob, code: string) => scan<ReceiptRead>("receipt", blob, code);
+
+/** Checks that the server is set up and the access code is right. Returns null when all is well. */
+export async function testPhotoReader(accessCode: string): Promise<string | null> {
+  try {
+    const res = await fetch("/api/scan", { headers: { "x-access-code": accessCode }, cache: "no-store" });
+    if (res.ok) return null;
+    if (res.status === 404) return "The photo reader is not installed on the server.";
+    const data = await res.json().catch(() => ({}));
+    return scanErrorText[data.error] ?? `The photo reader answered with error ${res.status}.`;
+  } catch {
+    return scanErrorText.offline;
+  }
+}

@@ -93,6 +93,23 @@ function json(status: number, body: unknown) {
   });
 }
 
+/** Health check used by the "Test the photo reader" button in Settings. */
+export async function GET(request: Request): Promise<Response> {
+  const expectedCode = process.env.APP_ACCESS_CODE;
+  if (expectedCode && request.headers.get("x-access-code") !== expectedCode) {
+    return json(401, { error: "wrong_code" });
+  }
+  if (!process.env.ANTHROPIC_API_KEY) return json(500, { error: "not_configured" });
+  try {
+    await new Anthropic().models.retrieve(MODEL);
+    return json(200, { ok: true });
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError) return json(500, { error: "bad_key" });
+    if (err instanceof Anthropic.APIError) return json(502, { error: "upstream" });
+    return json(500, { error: "server" });
+  }
+}
+
 export async function POST(request: Request): Promise<Response> {
   const expectedCode = process.env.APP_ACCESS_CODE;
   if (expectedCode && request.headers.get("x-access-code") !== expectedCode) {

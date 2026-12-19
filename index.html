@@ -14,6 +14,33 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // Plain old JavaScript on purpose: if the app can't start on this phone,
+      // show a readable message with the reason instead of a blank page.
+      (function () {
+        var errors = [];
+        function show() {
+          var root = document.getElementById("root");
+          if (!root || root.childNodes.length) return;
+          root.innerHTML =
+            '<div style="font:19px -apple-system,sans-serif;padding:32px 20px;line-height:1.5">' +
+            "<h2>The app could not start on this phone</h2>" +
+            "<p>Please send a screenshot of this page to your helper.</p>" +
+            '<p style="color:#555;font-size:14px;word-break:break-word">' +
+            (errors.join("<br>") || "No error message") +
+            "<br>" + navigator.userAgent + "</p>" +
+            '<button onclick="location.reload()" style="font-size:19px;padding:12px 20px">Try again</button></div>';
+        }
+        window.addEventListener("error", function (e) {
+          errors.push(String(e.message || e.error || "error"));
+          setTimeout(show, 1500);
+        });
+        window.addEventListener("unhandledrejection", function (e) {
+          errors.push(String((e.reason && e.reason.message) || e.reason));
+        });
+        setTimeout(show, 10000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
