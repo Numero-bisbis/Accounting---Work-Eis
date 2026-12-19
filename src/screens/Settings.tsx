@@ -4,7 +4,8 @@ import { useSettings } from "../hooks";
 import { blobToDataURL, testPhotoReader } from "../photos";
 import { downloadBlob } from "../share";
 import { fmtMoney, parseAmount, todayISO } from "../util";
-import { Confirm, useToast } from "../components/ui";
+import { CaretLeft, ClockCounterClockwise, CloudArrowUp, MinusCircle, Plus, Sparkle } from "@phosphor-icons/react";
+import { Alert, FieldRow, NavBar, Row, Section, useToast } from "../components/ui";
 
 const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "CAD"];
 
@@ -30,40 +31,44 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
     if (!rates.length) return toast.show("Please keep at least one hourly rate");
     await saveSettings({ ...s, rates, workerName: s.workerName.trim(), employerName: s.employerName.trim() });
     setDirty(false);
-    toast.show("Saved ✓");
+    toast.show("Saved");
   }
 
   return (
     <div className="screen">
-      <div className="home-head">
-        <h1>Settings</h1>
-        <button className="btn btn-ghost" onClick={onBack}>
-          ‹ Back
-        </button>
-      </div>
+      <NavBar
+        title="Settings"
+        leading={
+          <button className="glass-btn" onClick={onBack} aria-label="Back">
+            <CaretLeft size={22} weight="bold" />
+          </button>
+        }
+        trailing={
+          dirty ? (
+            <button className="p-button p-button-touch p-button-primary" onClick={save}>
+              Save
+            </button>
+          ) : undefined
+        }
+      />
 
-      <section className="card stack">
-        <label className="field">
-          <span>Your name (printed on the statement)</span>
-          <input className="input" value={s.workerName} onChange={(e) => set("workerName", e.target.value)} />
-        </label>
-        <label className="field">
-          <span>Who you work for</span>
-          <input className="input" value={s.employerName} onChange={(e) => set("employerName", e.target.value)} />
-        </label>
-        <label className="field">
-          <span>Currency</span>
-          <select className="input" value={s.currency} onChange={(e) => set("currency", e.target.value)}>
+      <Section header="On the invoice">
+        <FieldRow label="Your name">
+          <input className="plain-input" value={s.workerName} onChange={(e) => set("workerName", e.target.value)} placeholder="Your name" />
+        </FieldRow>
+        <FieldRow label="Work for">
+          <input className="plain-input" value={s.employerName} onChange={(e) => set("employerName", e.target.value)} placeholder="Her name" />
+        </FieldRow>
+        <FieldRow label="Currency">
+          <select className="plain-input" value={s.currency} onChange={(e) => set("currency", e.target.value)}>
             {CURRENCIES.map((c) => (
               <option key={c}>{c}</option>
             ))}
           </select>
-        </label>
-      </section>
+        </FieldRow>
+      </Section>
 
-      <h2 className="section">Hourly rate</h2>
-      <section className="card stack">
-        <p className="hint">Each rate applies to hours worked from its start date on. Hours already handed in keep the rate they were printed with.</p>
+      <Section header="Hourly rate" footer="Each rate counts from its date on. Invoices already made keep their rate.">
         {s.rates.map((r, i) => (
           <RateRow
             key={r.id}
@@ -71,42 +76,33 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             first={i === 0}
             currency={s.currency}
             onChange={(nr) => set("rates", s.rates.map((x) => (x.id === r.id ? nr : x)))}
-            onRemove={s.rates.length > 1 ? () => set("rates", s.rates.filter((x) => x.id !== r.id)) : undefined}
+            onRemove={i > 0 ? () => set("rates", s.rates.filter((x) => x.id !== r.id)) : undefined}
           />
         ))}
-        <button
-          className="btn"
+        <Row
+          icon={<Plus size={18} weight="bold" />}
+          iconColor="var(--p-sys-green)"
+          title="Add a new rate"
+          subtitle="For example after a raise"
           onClick={() => set("rates", [...s.rates, { id: newId(), from: todayISO(), perHour: s.rates[s.rates.length - 1]?.perHour ?? 0 }])}
-        >
-          + Add a new rate (for example a raise)
-        </button>
-      </section>
+        />
+      </Section>
 
-      <h2 className="section">Photo reader</h2>
-      <section className="card stack">
-        <label className="field">
-          <span>Access code</span>
-          <input
-            className="input"
-            value={s.accessCode}
-            onChange={(e) => set("accessCode", e.target.value)}
-            autoCapitalize="off"
-            autoCorrect="off"
-          />
-        </label>
-        <p className="hint">Your helper gives you this code once. It lets the app read your photos.</p>
+      <Section header="Photo reader" footer="Your helper gives you this code once. It lets the app read your photos and send emails.">
+        <FieldRow label="Access code">
+          <input className="plain-input" value={s.accessCode} onChange={(e) => set("accessCode", e.target.value)} autoCapitalize="off" autoCorrect="off" placeholder="Code" />
+        </FieldRow>
         <TestReader code={s.accessCode} />
-      </section>
+      </Section>
 
       {dirty && (
         <div className="sticky-save">
-          <button className="btn btn-big btn-primary" onClick={save}>
+          <button className="p-button p-button-touch p-button-touch-large p-button-primary wide" onClick={save}>
             Save changes
           </button>
         </div>
       )}
 
-      <h2 className="section">Keep your data safe</h2>
       <Backup onToast={toast.show} />
       {toast.node}
     </div>
@@ -115,21 +111,21 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
 
 function TestReader({ code }: { code: string }) {
   const [state, setState] = useState<"idle" | "busy" | "ok" | string>("idle");
+  const detail = state === "ok" ? <span className="ok-text">Works ✓</span> : state === "busy" ? "Checking…" : undefined;
   return (
-    <div>
-      <button
-        className="btn"
-        disabled={state === "busy"}
+    <>
+      <Row
+        icon={<Sparkle size={18} weight="fill" />}
+        iconColor="var(--p-sys-indigo)"
+        title="Test the photo reader"
+        detail={detail}
         onClick={async () => {
           setState("busy");
           setState((await testPhotoReader(code)) ?? "ok");
         }}
-      >
-        {state === "busy" ? "Checking…" : "Test the photo reader"}
-      </button>
-      {state === "ok" && <p className="hint" style={{ color: "var(--good)", fontWeight: 700 }}>✓ The photo reader works.</p>}
-      {state !== "idle" && state !== "busy" && state !== "ok" && <p className="error">{state}</p>}
-    </div>
+      />
+      {state !== "idle" && state !== "busy" && state !== "ok" && <Row title={<span className="error-text">{state}</span>} />}
+    </>
   );
 }
 
@@ -148,18 +144,18 @@ function RateRow({
 }) {
   const [text, setText] = useState(String(rate.perHour));
   return (
-    <div className="rate-row">
-      <div className="rate-from">
-        <span className="label">{first ? "Starting rate" : "From"}</span>
+    <li className="p-list-row rate-row">
+      <span className="p-list-label">
+        <span className="p-list-title">{first ? "Starting rate" : "From"}</span>
         {first ? (
-          <span>until the next date below</span>
+          <span className="p-list-subtitle">until the next date</span>
         ) : (
-          <input className="input" type="date" value={rate.from} onChange={(e) => onChange({ ...rate, from: e.target.value })} />
+          <input className="plain-input date-left" type="date" value={rate.from} onChange={(e) => onChange({ ...rate, from: e.target.value })} />
         )}
-      </div>
-      <div className="rate-amount">
+      </span>
+      <span className="amount-input push-right">
         <input
-          className="input input-small"
+          className="plain-input rate-input"
           inputMode="decimal"
           value={text}
           onChange={(e) => {
@@ -167,16 +163,16 @@ function RateRow({
             const n = parseAmount(e.target.value);
             if (n >= 0) onChange({ ...rate, perHour: n });
           }}
+          aria-label="Rate per hour"
         />
-        <span className="unit">{currency === "EUR" ? "€" : currency} / hour</span>
-      </div>
-      {onRemove && !first && (
-        <button className="btn btn-small btn-danger-ghost" onClick={onRemove} aria-label="Remove rate">
-          ✕
+        <span className="unit">{currency === "EUR" ? "€" : currency}/h</span>
+      </span>
+      {onRemove && (
+        <button className="icon-btn danger" onClick={onRemove} aria-label="Remove rate">
+          <MinusCircle size={24} weight="fill" />
         </button>
       )}
-      <div className="hint rate-hint">{fmtMoney(rate.perHour, currency)} per hour</div>
-    </div>
+    </li>
   );
 }
 
@@ -253,18 +249,12 @@ function Backup({ onToast }: { onToast: (s: string) => void }) {
 
   const last = localStorage.getItem("lastBackup");
   return (
-    <section className="card stack">
-      <p className="hint">
-        Everything is kept on this phone only. Once a month, save a backup file (for example to iCloud Drive or by email)
-        so nothing is lost if the phone breaks.
-      </p>
-      {last && <p className="hint">Last backup: {new Date(last).toLocaleDateString()}</p>}
-      <button className="btn btn-big" onClick={makeBackup} disabled={busy}>
-        💾 {busy ? "Preparing…" : "Save a backup file"}
-      </button>
-      <button className="btn" onClick={() => fileRef.current?.click()}>
-        Restore from a backup file
-      </button>
+    <Section
+      header="Keep your data safe"
+      footer={`Everything is kept on this phone only. Once a month, save a backup (for example to iCloud Drive or by email).${last ? ` Last backup: ${new Date(last).toLocaleDateString()}.` : ""}`}
+    >
+      <Row icon={<CloudArrowUp size={18} weight="fill" />} iconColor="var(--p-sys-blue)" title={busy ? "Preparing…" : "Save a backup"} onClick={busy ? undefined : makeBackup} />
+      <Row icon={<ClockCounterClockwise size={18} weight="bold" />} iconColor="var(--p-sys-gray, #8e8e93)" title="Restore a backup" onClick={() => fileRef.current?.click()} />
       <input
         ref={fileRef}
         type="file"
@@ -284,7 +274,7 @@ function Backup({ onToast }: { onToast: (s: string) => void }) {
         }}
       />
       {pending && (
-        <Confirm
+        <Alert
           title="Restore this backup?"
           message={`This replaces everything in the app with the backup from ${new Date(pending.createdAt).toLocaleDateString()}.`}
           yes="Restore"
@@ -293,6 +283,6 @@ function Backup({ onToast }: { onToast: (s: string) => void }) {
           onNo={() => setPending(null)}
         />
       )}
-    </section>
+    </Section>
   );
 }

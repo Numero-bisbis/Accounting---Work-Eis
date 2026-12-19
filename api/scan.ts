@@ -19,11 +19,16 @@ const NotebookResult = z.object({
 });
 
 const ReceiptResult = z.object({
-  merchant: z.string(),
-  date: z.string(),
-  total: z.number(),
-  currency: z.string(),
-  unsure: z.boolean(),
+  receipts: z.array(
+    z.object({
+      merchant: z.string(),
+      date: z.string(),
+      total: z.number(),
+      currency: z.string(),
+      unsure: z.boolean(),
+      note: z.string(),
+    }),
+  ),
   note: z.string(),
 });
 
@@ -53,14 +58,26 @@ const notebookSchema = {
 const receiptSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["merchant", "date", "total", "currency", "unsure", "note"],
+  required: ["receipts", "note"],
   properties: {
-    merchant: { type: "string" },
-    date: { type: "string", description: "YYYY-MM-DD, or empty string if not visible" },
-    total: { type: "number", description: "Total amount paid" },
-    currency: { type: "string", description: "ISO code, e.g. EUR" },
-    unsure: { type: "boolean" },
-    note: { type: "string", description: "What was bought, in a few words" },
+    receipts: {
+      type: "array",
+      description: "One entry per separate receipt visible in the photo, left to right, top to bottom",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["merchant", "date", "total", "currency", "unsure", "note"],
+        properties: {
+          merchant: { type: "string" },
+          date: { type: "string", description: "YYYY-MM-DD, or empty string if not visible" },
+          total: { type: "number", description: "Total amount paid" },
+          currency: { type: "string", description: "ISO code, e.g. EUR" },
+          unsure: { type: "boolean" },
+          note: { type: "string", description: "What was bought, in a few words" },
+        },
+      },
+    },
+    note: { type: "string", description: "Short remark for the user, or empty string" },
   },
 };
 
@@ -79,11 +96,13 @@ Extract every work entry you can see. Rules:
 }
 
 function receiptPrompt(today: string) {
-  return `This is a photo of a shop receipt or bill that a person paid and needs to be refunded for.
+  return `This is a photo of one or more shop receipts or bills that a person paid and needs to be refunded for.
+Several receipts may be laid out side by side in the same photo: return one entry for EACH separate receipt, in reading order (left to right, top to bottom). Never merge two receipts, and never split one receipt into several.
 Today's date is ${today}.
-Extract the shop or business name, the purchase date (YYYY-MM-DD, empty string if not visible), and the TOTAL amount actually paid (the final total, after discounts, including tax). Give the currency as an ISO code (EUR if it shows €).
+For each receipt, extract the shop or business name, the purchase date (YYYY-MM-DD, empty string if not visible), and the TOTAL amount actually paid (the final total, after discounts, including tax; not a subtotal, not the amount tendered, not the change). Give the currency as an ISO code (EUR if it shows €).
 In "note", say in a few words what was bought (e.g. "groceries", "pharmacy", "fuel").
-Set "unsure" to true if the total or date was hard to read or if the photo may not be a receipt.`;
+Set "unsure" to true if that receipt's total or date was hard to read.
+If the photo shows no receipt, return an empty list and explain briefly in the top-level "note".`;
 }
 
 function json(status: number, body: unknown) {

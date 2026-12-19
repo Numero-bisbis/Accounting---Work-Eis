@@ -2,7 +2,7 @@ import { db, newId, type Photo } from "./db";
 import { todayISO } from "./util";
 
 /** Shrinks a phone photo so it stores and uploads quickly, keeping it readable. */
-export async function compressImage(file: Blob, maxSide: number): Promise<Blob> {
+export async function compressImage(file: Blob, maxSide: number, quality = 0.82): Promise<Blob> {
   const bitmap = await loadBitmap(file);
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
   const w = Math.round(bitmap.width * scale);
@@ -16,7 +16,7 @@ export async function compressImage(file: Blob, maxSide: number): Promise<Blob> 
   ctx.drawImage(bitmap as CanvasImageSource, 0, 0, w, h);
   if ("close" in bitmap) (bitmap as ImageBitmap).close();
   return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("compress failed"))), "image/jpeg", 0.82),
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("compress failed"))), "image/jpeg", quality),
   );
 }
 
@@ -78,6 +78,10 @@ export interface ReceiptRead {
   unsure: boolean;
   note: string;
 }
+export interface ReceiptsRead {
+  receipts: ReceiptRead[];
+  note: string;
+}
 
 export class ScanError extends Error {
   constructor(public code: string) {
@@ -116,7 +120,35 @@ async function scan<T>(kind: "notebook" | "receipt", blob: Blob, accessCode: str
 
 export const scanNotebook = (blob: Blob, code: string) =>
   scan<{ entries: NotebookLine[]; note: string }>("notebook", blob, code);
-export const scanReceipt = (blob: Blob, code: string) => scan<ReceiptRead>("receipt", blob, code);
+export const scanReceipts = (blob: Blob, code: string) => scan<ReceiptsRead>("receipt", blob, code);
+
+export async function emailStatus(code: string): Promise<{ configured: boolean; to?: string } | null> {
+  try {
+    const res = await fetch("/api/email", { headers: { "x-access-code": code }, cache: "no-store" });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function emailPdf(code: string, pdf: Blob, fileName: string, subject: string, text: string): Promise<string | null> {
+  if (!navigator.onLine) return "No internet connection. Please try again later.";
+  try {
+    const res = await fetch("/api/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-access-code": code },
+      body: JSON.stringify({ pdf: await blobToBase64(pdf), fileName, subject, text }),
+    });
+    if (res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    if (data.error === "too_big") return "This invoice is too large to email. Please use “Print or share” instead.";
+    if (data.error === "not_configured") return "Email isn't set up yet. Please use “Print or share” instead.";
+    return scanErrorText[data.error] ?? "The email could not be sent. Please try again, or use “Print or share”.";
+  } catch {
+    return "The email could not be sent. Please check the internet connection.";
+  }
+}
 
 /** Checks that the server is set up and the access code is right. Returns null when all is well. */
 export async function testPhotoReader(accessCode: string): Promise<string | null> {

@@ -1,77 +1,72 @@
 import { useEffect, useState } from "react";
-import { db, newId, type Expense, type Settings, type Statement } from "../db";
+import { Camera, NotePencil, Receipt, Trash, WarningCircle } from "@phosphor-icons/react";
+import { db, invoiceTitle, newId, type Expense, type Settings, type Statement } from "../db";
 import { useBlobURL, useSettings, useStatementItems } from "../hooks";
-import { scanErrorText, scanReceipt, ScanError, storePhoto, type ReceiptRead } from "../photos";
-import { byDate, fmtDate, fmtMoney, parseAmount, todayISO, totals } from "../util";
-import { Confirm, Modal, PhotoButton, PhotoThumb, PhotoViewer, Spinner, useToast } from "../components/ui";
+import { scanErrorText, scanReceipts, ScanError, storePhoto, type ReceiptRead } from "../photos";
+import { byDate, fmtDate, fmtMoney, parseAmount, round2, todayISO, totals } from "../util";
+import { Alert, EmptyState, FieldRow, NavBar, PhotoThumb, PhotoViewer, Row, Section, Sheet, Spinner, Switch, useToast, usePhotoPicker } from "../components/ui";
 
-export function ReceiptsScreen({ statement, action }: { statement: Statement; action?: string }) {
+export function ReceiptsScreen({ statement, action, files }: { statement: Statement; action?: string; files?: File[] }) {
   const settings = useSettings();
   const { expenses } = useStatementItems(statement.id);
-  const [queue, setQueue] = useState<File[]>([]);
+  const [queue, setQueue] = useState<File[]>(action === "scan" && files?.length ? files : []);
   const [editing, setEditing] = useState<Expense | "new" | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
   const toast = useToast();
-  const locked = statement.status !== "open";
-
-  useEffect(() => {
-    if (action === "manual") setEditing("new");
-  }, [action]);
+  const picker = usePhotoPicker((f) => setQueue((q) => [...q, ...f]));
 
   const sorted = [...expenses].sort(byDate);
+  const number = new Map(sorted.map((e, i) => [e.id, i + 1]));
   const t = totals([], expenses, settings);
+  const money = (n: number) => fmtMoney(n, settings.currency);
 
   return (
     <div className="screen">
-      <h1>Receipts</h1>
-      <p className="sub">Money you paid and need back · {statement.name}</p>
+      <NavBar title="Receipts" subtitle={`Money you paid and need back · ${invoiceTitle(statement, expenses.map((e) => e.date))}`} />
 
-      {!locked && (
-        <div className="action-grid">
-          <PhotoButton
-            label="Photo of a receipt"
-            icon="📷"
-            multiple
-            className="btn btn-big btn-primary"
-            onFiles={(f) => setQueue((q) => [...q, ...f])}
-          />
-          <button className="btn btn-big" onClick={() => setEditing("new")}>
-            <span className="btn-icon">✍️</span>Type in a receipt
-          </button>
+      <div className="button-pair">
+        <button className="p-button p-button-touch p-button-touch-large p-button-primary orange" onClick={picker.open}>
+          <Camera size={22} weight="bold" /> Take a photo
+        </button>
+        <button className="p-button p-button-touch p-button-touch-large p-button-secondary" onClick={() => setEditing("new")}>
+          <NotePencil size={22} weight="bold" /> Type it in
+        </button>
+      </div>
+      <p className="hint center">Several receipts in one photo is fine: lay them side by side.</p>
+      {picker.input}
+
+      <div className="stat-card card">
+        <div>
+          <div className="stat-label">Receipts</div>
+          <div className="stat-value">{expenses.length}</div>
         </div>
-      )}
-
-      <div className="total-bar">
-        <span>
-          {expenses.length} receipt{expenses.length === 1 ? "" : "s"}
-        </span>
-        <strong>{fmtMoney(t.expenseTotal, settings.currency)}</strong>
+        <div>
+          <div className="stat-label">To be refunded</div>
+          <div className="stat-value">{money(t.expenseTotal)}</div>
+        </div>
       </div>
 
       {sorted.length === 0 ? (
-        <p className="empty">No receipts yet. Tap “Photo of a receipt” and take a picture of it.</p>
+        <EmptyState icon={<Receipt size={44} />} title="No receipts yet" message="Tap “Take a photo” and photograph your receipts." />
       ) : (
-        <ul className="list">
-          {sorted.map((e, i) => (
-            <li key={e.id} className="row receipt-row">
-              <PhotoThumb photoId={e.photoId} alt={`Receipt ${i + 1}`} onClick={() => e.photoId && setViewing(e.photoId)} />
-              <button className="row-btn" onClick={() => !locked && setEditing(e)} disabled={locked}>
-                <div className="row-main">
-                  <div className="row-title">
-                    #{i + 1} {e.merchant || "Receipt"}
-                  </div>
-                  <div className="row-desc">
-                    {fmtDate(e.date)}
-                    {e.note ? ` · ${e.note}` : ""}
-                  </div>
-                </div>
-                <div className="row-side">
-                  <div className="row-amount big">{fmtMoney(e.amount, settings.currency)}</div>
-                </div>
-              </button>
+        <Section header="In this invoice">
+          {[...sorted].reverse().map((e) => (
+            <li key={e.id} className="p-list-row receipt-row" role="button" tabIndex={0} onClick={() => setEditing(e)}>
+              <PhotoThumb photoId={e.photoId} alt={`Receipt ${number.get(e.id)}`} onClick={() => e.photoId && setViewing(e.photoId)} />
+              <span className="p-list-label">
+                <span className="p-list-title">{e.merchant || "Receipt"}</span>
+                <span className="p-list-subtitle">
+                  No. {number.get(e.id)} · {fmtDate(e.date)}
+                  {e.note ? ` · ${e.note}` : ""}
+                </span>
+              </span>
+              <span className="p-list-detail amount-detail">{money(e.amount)}</span>
+              <span className="p-list-chevron chev" aria-hidden>
+                ›
+              </span>
             </li>
           ))}
-        </ul>
+        </Section>
       )}
 
       {queue.length > 0 && (
@@ -81,8 +76,8 @@ export function ReceiptsScreen({ statement, action }: { statement: Statement; ac
           remaining={queue.length - 1}
           statementId={statement.id}
           settings={settings}
-          onDone={(saved) => {
-            if (saved) toast.show("Receipt saved ✓");
+          onDone={(n) => {
+            if (n) toast.show(n === 1 ? "Receipt added" : `${n} receipts added`);
             setQueue((q) => q.slice(1));
           }}
         />
@@ -102,6 +97,15 @@ export function ReceiptsScreen({ statement, action }: { statement: Statement; ac
   );
 }
 
+interface Found extends ReceiptRead {
+  key: string;
+  keep: boolean;
+  amountText: string;
+}
+
+const blank = (): Found => ({ key: newId(), keep: true, merchant: "", date: todayISO(), total: 0, currency: "", unsure: false, note: "", amountText: "" });
+
+/** Reads one photo (which may hold several receipts) and lets her check each one. */
 function ReceiptScan({
   file,
   remaining,
@@ -113,13 +117,13 @@ function ReceiptScan({
   remaining: number;
   statementId: string;
   settings: Settings;
-  onDone: (saved: boolean) => void;
+  onDone: (added: number) => void;
 }) {
   const [photoId, setPhotoId] = useState<string>();
   const [blob, setBlob] = useState<Blob>();
-  const [read, setRead] = useState<ReceiptRead | null>(null);
+  const [found, setFound] = useState<Found[] | null>(null);
   const [problem, setProblem] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [viewing, setViewing] = useState(false);
   const url = useBlobURL(blob);
 
   useEffect(() => {
@@ -131,16 +135,34 @@ function ReceiptScan({
         setPhotoId(photo.id);
         setBlob(photo.blob);
         try {
-          const r = await scanReceipt(photo.blob, settings.accessCode);
-          if (!cancelled) setRead(r);
+          const r = await scanReceipts(photo.blob, settings.accessCode);
+          if (cancelled) return;
+          if (!r.receipts.length) {
+            setProblem(r.note || "No receipt was found in this photo. You can type it in below.");
+            setFound([blank()]);
+          } else {
+            setFound(
+              r.receipts.map((x) => ({
+                ...x,
+                key: newId(),
+                keep: true,
+                date: x.date || todayISO(),
+                amountText: x.total > 0 ? x.total.toFixed(2) : "",
+              })),
+            );
+          }
         } catch (err) {
           const code = err instanceof ScanError ? err.code : "unreadable";
-          if (!cancelled) setProblem(scanErrorText[code] ?? scanErrorText.unreadable);
+          if (!cancelled) {
+            setProblem(scanErrorText[code] ?? scanErrorText.unreadable);
+            setFound([blank()]);
+          }
         }
       } catch {
-        if (!cancelled) setProblem("This photo couldn't be opened. Please try another one.");
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setProblem("This photo couldn't be opened. Please try another one.");
+          setFound([]);
+        }
       }
     })();
     return () => {
@@ -150,30 +172,103 @@ function ReceiptScan({
 
   async function cancel() {
     if (photoId) await db.photos.delete(photoId);
-    onDone(false);
+    onDone(0);
   }
 
-  if (loading) {
+  const update = (key: string, patch: Partial<Found>) => setFound((fs) => fs!.map((f) => (f.key === key ? { ...f, ...patch } : f)));
+  const kept = (found ?? []).filter((f) => f.keep);
+  const invalid = kept.some((f) => !(parseAmount(f.amountText) > 0) || !f.date);
+  const sum = round2(kept.reduce((a, f) => a + (parseAmount(f.amountText) || 0), 0));
+
+  async function save() {
+    const now = Date.now();
+    await db.expenses.bulkAdd(
+      kept.map((f, i) => ({
+        id: newId(),
+        statementId,
+        photoId,
+        createdAt: now + i,
+        date: f.date,
+        merchant: f.merchant.trim(),
+        note: f.note.trim(),
+        amount: round2(parseAmount(f.amountText)),
+      })),
+    );
+    if (!kept.length && photoId) await db.photos.delete(photoId);
+    onDone(kept.length);
+  }
+
+  const more = remaining > 0 ? ` (${remaining} more photo${remaining === 1 ? "" : "s"} after)` : "";
+
+  if (!found) {
     return (
-      <Modal title="Reading the receipt" onClose={cancel}>
-        {url && <img className="receipt-preview" src={url} alt="Receipt" />}
-        <Spinner text="Reading the amount… a few seconds." />
-      </Modal>
+      <Sheet title="Reading receipts" onClose={cancel}>
+        {url && <img className="receipt-preview" src={url} alt="Receipt photo" />}
+        <Spinner text="Reading the amounts…" />
+      </Sheet>
     );
   }
 
   return (
-    <ExpenseForm
-      statementId={statementId}
-      settings={settings}
-      photoId={photoId}
-      previewUrl={url}
-      initial={read ?? undefined}
-      problem={problem}
-      title={remaining > 0 ? `Check this receipt (${remaining} more after)` : "Check this receipt"}
-      onClose={cancel}
-      onSaved={() => onDone(true)}
-    />
+    <Sheet title="Check receipts" onClose={cancel} action={save} actionLabel={`Add ${kept.length}`} actionDisabled={kept.length === 0 || invalid}>
+      {url && <img className="receipt-preview" src={url} alt="Receipt photo" onClick={() => setViewing(true)} />}
+      {problem && <p className="error">{problem}</p>}
+      {found.length > 1 && (
+        <p className="hint center">
+          {found.length} receipts found in this photo{more}. Total: <strong>{fmtMoney(sum, settings.currency)}</strong>
+        </p>
+      )}
+      {found.length === 1 && more && <p className="hint center">{more.trim()}</p>}
+      {found.map((f, i) => {
+        const foreign = f.currency && f.currency !== settings.currency;
+        return (
+          <Section
+            key={f.key}
+            header={found.length > 1 ? `Receipt ${i + 1}` : undefined}
+            className={`${f.unsure ? "unsure" : ""} ${f.keep ? "" : "off"}`}
+            footer={
+              f.unsure ? (
+                <span className="warn-text">
+                  <WarningCircle size={16} weight="fill" className="inline-icon" /> Please check the amount: it was hard to read.
+                </span>
+              ) : foreign ? (
+                <span className="warn-text">This receipt seems to be in {f.currency}. Please check the amount.</span>
+              ) : undefined
+            }
+          >
+            {found.length > 1 && (
+              <li className="p-list-row">
+                <span className="p-list-label">
+                  <span className="p-list-title">{f.keep ? "Add this receipt" : "Left out"}</span>
+                </span>
+                <span className="push-right">
+                  <Switch checked={f.keep} onChange={(v) => update(f.key, { keep: v })} label="Keep this receipt" />
+                </span>
+              </li>
+            )}
+            <FieldRow label="Amount">
+              <span className="amount-input">
+                <input className="plain-input big-num" inputMode="decimal" value={f.amountText} onChange={(e) => update(f.key, { amountText: e.target.value })} placeholder="0.00" />
+                <span className="unit">{settings.currency === "EUR" ? "€" : settings.currency}</span>
+              </span>
+            </FieldRow>
+            <FieldRow label="Shop">
+              <input className="plain-input" value={f.merchant} onChange={(e) => update(f.key, { merchant: e.target.value })} placeholder="e.g. Carrefour" />
+            </FieldRow>
+            <FieldRow label="Date">
+              <input className="plain-input" type="date" value={f.date} onChange={(e) => update(f.key, { date: e.target.value })} />
+            </FieldRow>
+            <FieldRow label="For">
+              <input className="plain-input" value={f.note} onChange={(e) => update(f.key, { note: e.target.value })} placeholder="e.g. groceries (optional)" />
+            </FieldRow>
+          </Section>
+        );
+      })}
+      <button className="p-button p-button-touch p-button-default wide" onClick={() => setFound((fs) => [...(fs ?? []), blank()])}>
+        + Another receipt from this photo
+      </button>
+      {viewing && photoId && <PhotoViewer photoId={photoId} onClose={() => setViewing(false)} />}
+    </Sheet>
   );
 }
 
@@ -181,119 +276,82 @@ function ExpenseForm({
   expense,
   statementId,
   settings,
-  photoId,
-  previewUrl,
-  initial,
-  problem,
-  title,
   onClose,
   onSaved,
 }: {
   expense?: Expense;
   statementId: string;
   settings: Settings;
-  photoId?: string;
-  previewUrl?: string;
-  initial?: ReceiptRead;
-  problem?: string;
-  title?: string;
   onClose: () => void;
   onSaved: (msg: string) => void;
 }) {
-  const [amount, setAmount] = useState(
-    expense ? String(expense.amount) : initial && initial.total > 0 ? initial.total.toFixed(2) : "",
-  );
-  const [merchant, setMerchant] = useState(expense?.merchant ?? initial?.merchant ?? "");
-  const [date, setDate] = useState(expense?.date ?? (initial?.date || todayISO()));
-  const [note, setNote] = useState(expense?.note ?? initial?.note ?? "");
+  const [amount, setAmount] = useState(expense ? expense.amount.toFixed(2) : "");
+  const [merchant, setMerchant] = useState(expense?.merchant ?? "");
+  const [date, setDate] = useState(expense?.date ?? todayISO());
+  const [note, setNote] = useState(expense?.note ?? "");
   const [error, setError] = useState("");
   const [askDelete, setAskDelete] = useState(false);
   const [viewing, setViewing] = useState(false);
 
-  const foreign = initial && initial.currency && initial.currency !== settings.currency;
-
   async function save() {
     const a = parseAmount(amount);
-    if (!(a > 0)) return setError("Please enter the amount (for example 12.50).");
+    if (!(a > 0)) return setError("Please enter the amount, for example 12.50.");
     if (!date) return setError("Please choose the date.");
-    const data = { amount: Math.round(a * 100) / 100, merchant: merchant.trim(), date, note: note.trim() };
+    const data = { amount: round2(a), merchant: merchant.trim(), date, note: note.trim() };
     if (expense) await db.expenses.update(expense.id, data);
-    else await db.expenses.add({ id: newId(), statementId, photoId, createdAt: Date.now(), ...data });
-    onSaved("Saved ✓");
-    if (!photoId) onClose(); // scanned receipts are closed by the scan queue
+    else await db.expenses.add({ id: newId(), statementId, createdAt: Date.now(), ...data });
+    onSaved(expense ? "Saved" : "Receipt added");
+    onClose();
+  }
+
+  async function remove() {
+    if (!expense) return;
+    await db.expenses.delete(expense.id);
+    // The photo may hold other receipts too: only delete it when nothing uses it any more.
+    if (expense.photoId) {
+      const others = await db.expenses.filter((e) => e.photoId === expense.photoId).count();
+      if (!others) await db.photos.delete(expense.photoId);
+    }
+    onSaved("Deleted");
+    onClose();
   }
 
   return (
-    <Modal
-      title={title ?? (expense ? "Change receipt" : "Add a receipt")}
-      onClose={onClose}
-      footer={
-        <>
-          <button className="btn btn-ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn btn-primary" onClick={save}>
-            Save
-          </button>
-        </>
-      }
-    >
-      {previewUrl && <img className="receipt-preview" src={previewUrl} alt="Receipt" />}
+    <Sheet title={expense ? "Edit receipt" : "Add a receipt"} onClose={onClose} action={save} actionLabel={expense ? "Save" : "Add"}>
       {expense?.photoId && (
-        <button className="btn btn-small" onClick={() => setViewing(true)}>
-          See the photo
-        </button>
-      )}
-      {problem && <p className="error">{problem}</p>}
-      {initial?.unsure && <p className="warn">Please check the amount. The photo was hard to read.</p>}
-      {foreign && <p className="warn">This receipt seems to be in {initial!.currency}. Please check the amount.</p>}
-      <label className="field">
-        <span>Amount paid</span>
-        <div className="amount-wrap">
-          <input
-            className="input input-amount"
-            inputMode="decimal"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            placeholder="0.00"
-          />
-          <span className="unit">{settings.currency === "EUR" ? "€" : settings.currency}</span>
+        <div className="center">
+          <button className="p-button p-button-touch p-button-touch-small p-button-default" onClick={() => setViewing(true)}>
+            See the photo
+          </button>
         </div>
-      </label>
-      <label className="field">
-        <span>Shop / business</span>
-        <input className="input" value={merchant} onChange={(e) => setMerchant(e.target.value)} placeholder="e.g. Carrefour" />
-      </label>
-      <label className="field">
-        <span>Date</span>
-        <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-      </label>
-      <label className="field">
-        <span>What was it for? (optional)</span>
-        <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. groceries" />
-      </label>
+      )}
+      <Section>
+        <FieldRow label="Amount">
+          <span className="amount-input">
+            <input className="plain-input big-num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" autoFocus={!expense} />
+            <span className="unit">{settings.currency === "EUR" ? "€" : settings.currency}</span>
+          </span>
+        </FieldRow>
+        <FieldRow label="Shop">
+          <input className="plain-input" value={merchant} onChange={(e) => setMerchant(e.target.value)} placeholder="e.g. Carrefour" />
+        </FieldRow>
+        <FieldRow label="Date">
+          <input className="plain-input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </FieldRow>
+        <FieldRow label="For">
+          <input className="plain-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. groceries (optional)" />
+        </FieldRow>
+      </Section>
       {error && <p className="error">{error}</p>}
       {expense && (
-        <button className="btn btn-danger-ghost" onClick={() => setAskDelete(true)}>
-          Delete this receipt
-        </button>
+        <Section>
+          <Row className="destructive-row" icon={<Trash size={18} weight="bold" />} iconColor="var(--p-sys-red)" title="Delete this receipt" onClick={() => setAskDelete(true)} />
+        </Section>
       )}
       {askDelete && expense && (
-        <Confirm
-          title="Delete?"
-          message={`Delete the receipt of ${fmtMoney(expense.amount, settings.currency)}?`}
-          yes="Delete"
-          danger
-          onNo={() => setAskDelete(false)}
-          onYes={async () => {
-            await db.expenses.delete(expense.id);
-            if (expense.photoId) await db.photos.delete(expense.photoId);
-            onSaved("Deleted");
-            onClose();
-          }}
-        />
+        <Alert title="Delete this receipt?" message={fmtMoney(expense.amount, settings.currency)} yes="Delete" danger onNo={() => setAskDelete(false)} onYes={remove} />
       )}
       {viewing && expense?.photoId && <PhotoViewer photoId={expense.photoId} onClose={() => setViewing(false)} />}
-    </Modal>
+    </Sheet>
   );
 }

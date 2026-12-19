@@ -1,7 +1,9 @@
 import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { db, type Expense, type Settings, type Statement, type WorkEntry } from "./db";
-import { blobToDataURL } from "./photos";
+import { blobToDataURL, compressImage } from "./photos";
+
+const shrink = (b: Blob, side: number, q: number) => compressImage(b, side, q);
 import { byDate, entryAmount, entryRate, fmtDate, fmtHours, fmtMoney, totals } from "./util";
 
 // Standard PDF fonts can't draw the special spaces some locales use in numbers.
@@ -23,7 +25,7 @@ export async function buildStatementPdf(
   expenses: Expense[],
   settings: Settings,
 ): Promise<Blob> {
-  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
   const money = (n: number) => clean(fmtMoney(n, settings.currency));
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -37,11 +39,11 @@ export async function buildStatementPdf(
   // ---- Header
   doc.setFont("helvetica", "bold");
   doc.setFontSize(20);
-  doc.text("Hours worked & expenses", M, 22);
+  doc.text("Invoice: hours worked & expenses", M, 22);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(11);
   doc.setTextColor(90);
-  doc.text(clean(`Statement no. ${st.number} · ${st.name}`), M, 29);
+  doc.text(clean(`Invoice no. ${st.number} · ${st.name}`), M, 29);
   doc.setTextColor(0);
 
   let y = 40;
@@ -99,7 +101,7 @@ export async function buildStatementPdf(
           money(entryRate(w, settings)),
           money(entryAmount(w, settings)),
         ])
-      : [["", "No hours in this statement", "", "", ""]],
+      : [["", "No hours in this invoice", "", "", ""]],
     foot: [["", "Total", clean(fmtHours(t.hours)), "", money(t.workTotal)]],
     styles: { fontSize: 10, cellPadding: 2, valign: "top" },
     headStyles: { fillColor: [31, 95, 139] },
@@ -128,7 +130,7 @@ export async function buildStatementPdf(
     head: [["No.", "Date", "Shop / business", "Details", "Amount"]],
     body: expenses.length
       ? expenses.map((e, i) => [String(i + 1), shortDate(e.date), clean(e.merchant), clean(e.note), money(e.amount)])
-      : [["", "", "No expenses in this statement", "", ""]],
+      : [["", "", "No expenses in this invoice", "", ""]],
     foot: [["", "", "Total", "", money(t.expenseTotal)]],
     styles: { fontSize: 10, cellPadding: 2, valign: "top" },
     headStyles: { fillColor: [31, 95, 139] },
@@ -154,19 +156,31 @@ export async function buildStatementPdf(
   doc.text("Signature", M, y + 5);
   doc.text("Received / paid on", pageW - M - 70, y + 5);
 
-  // ---- Receipt photos, two per page
-  const withPhotos = expenses.map((e, i) => ({ e, i })).filter(({ e }) => e.photoId);
-  for (let k = 0; k < withPhotos.length; k++) {
-    const { e, i } = withPhotos[k];
-    const photo = await db.photos.get(e.photoId!);
+  // ---- Receipt photos, two per page. One photo can hold several receipts.
+  const byPhoto = new Map<string, number[]>();
+  expenses.forEach((e, i) => {
+    if (!e.photoId) return;
+    if (!byPhoto.has(e.photoId)) byPhoto.set(e.photoId, []);
+    byPhoto.get(e.photoId)!.push(i + 1);
+  });
+  let k = 0;
+  for (const [photoId, numbers] of byPhoto) {
+    const photo = await db.photos.get(photoId);
     if (!photo) continue;
     const slotH = (pageH - 2 * M - 10) / 2;
     if (k % 2 === 0) doc.addPage();
     const top = M + (k % 2) * (slotH + 10);
+    const first = expenses[numbers[0] - 1];
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
-    doc.text(clean(`Receipt no. ${i + 1} · ${e.merchant || ""} · ${shortDate(e.date)} · ${money(e.amount)}`), M, top + 4);
-    const dataUrl = await blobToDataURL(photo.blob);
+    const label =
+      numbers.length === 1
+        ? `Receipt no. ${numbers[0]} · ${first.merchant || ""} · ${shortDate(first.date)} · ${money(first.amount)}`
+        : `Receipts no. ${numbers.join(", ")} · ${money(numbers.reduce((a, n) => a + expenses[n - 1].amount, 0))}`;
+    doc.text(clean(label), M, top + 4);
+    // Smaller copy for the PDF so it stays light enough to email.
+    const small = await shrink(photo.blob, 1400, 0.72);
+    const dataUrl = await blobToDataURL(small);
     const { width, height } = await imageSize(dataUrl);
     const maxW = pageW - 2 * M;
     const maxH = slotH - 8;
@@ -174,6 +188,7 @@ export async function buildStatementPdf(
     const w = width * scale;
     const h = height * scale;
     doc.addImage(dataUrl, "JPEG", M + (maxW - w) / 2, top + 7, w, h, undefined, "FAST");
+    k++;
   }
 
   // Page numbers
@@ -183,7 +198,7 @@ export async function buildStatementPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(120);
-    doc.text(`Statement no. ${st.number} · page ${p} of ${pages}`, pageW - M, pageH - 8, { align: "right" });
+    doc.text(`Invoice no. ${st.number} · page ${p} of ${pages}`, pageW - M, pageH - 8, { align: "right" });
     doc.setTextColor(0);
   }
 

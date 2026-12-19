@@ -1,63 +1,78 @@
 import { useEffect, useState } from "react";
-import { db, newId, type Settings, type Statement, type WorkEntry } from "../db";
+import { Clock, Notebook, NotePencil, Trash, WarningCircle } from "@phosphor-icons/react";
+import { db, invoiceTitle, newId, type Settings, type Statement, type WorkEntry } from "../db";
 import { useSettings, useStatementItems } from "../hooks";
 import { scanErrorText, scanNotebook, ScanError, storePhoto, type NotebookLine } from "../photos";
 import { byDate, entryAmount, fmtDate, fmtHours, fmtMoney, parseAmount, rateFor, todayISO, totals } from "../util";
-import { Confirm, HoursInput, Modal, PhotoButton, PhotoViewer, Spinner, useToast } from "../components/ui";
+import { Alert, EmptyState, FieldRow, HoursInput, NavBar, PhotoViewer, Row, Section, Sheet, Spinner, Switch, useToast, usePhotoPicker } from "../components/ui";
 
-export function HoursScreen({ statement, action }: { statement: Statement; action?: string }) {
+export function HoursScreen({ statement, action, files }: { statement: Statement; action?: string; files?: File[] }) {
   const settings = useSettings();
   const { work } = useStatementItems(statement.id);
-  const [editing, setEditing] = useState<WorkEntry | "new" | null>(null);
-  const [scanFiles, setScanFiles] = useState<File[] | null>(null);
+  const [editing, setEditing] = useState<WorkEntry | "new" | null>(action === "add" ? "new" : null);
+  const [scanFiles, setScanFiles] = useState<File[] | null>(action === "scan" && files?.length ? files : null);
   const toast = useToast();
-  const locked = statement.status !== "open";
-
-  useEffect(() => {
-    if (action === "add") setEditing("new");
-  }, [action]);
+  const picker = usePhotoPicker(setScanFiles);
 
   const sorted = [...work].sort(byDate);
   const t = totals(work, [], settings);
+  const money = (n: number) => fmtMoney(n, settings.currency);
+
+  // Group the lines by month, newest month first, so long invoices stay readable.
+  const months = new Map<string, WorkEntry[]>();
+  for (const e of [...sorted].reverse()) {
+    const k = e.date.slice(0, 7);
+    if (!months.has(k)) months.set(k, []);
+    months.get(k)!.push(e);
+  }
 
   return (
     <div className="screen">
-      <h1>Hours worked</h1>
-      <p className="sub">{statement.name}</p>
+      <NavBar title="Hours" subtitle={`Current invoice · ${invoiceTitle(statement, work.map((w) => w.date))}`} />
 
-      {!locked && (
-        <div className="action-grid">
-          <button className="btn btn-big btn-primary" onClick={() => setEditing("new")}>
-            <span className="btn-icon">✍️</span>Type in hours
-          </button>
-          <PhotoButton label="Photo of notebook" icon="📷" multiple onFiles={setScanFiles} />
+      <div className="button-pair">
+        <button className="p-button p-button-touch p-button-touch-large p-button-primary" onClick={() => setEditing("new")}>
+          <NotePencil size={22} weight="bold" /> Add hours
+        </button>
+        <button className="p-button p-button-touch p-button-touch-large p-button-secondary" onClick={picker.open}>
+          <Notebook size={22} weight="bold" /> Notebook photo
+        </button>
+      </div>
+      {picker.input}
+
+      <div className="stat-card card">
+        <div>
+          <div className="stat-label">Hours</div>
+          <div className="stat-value">{fmtHours(t.hours)}</div>
         </div>
-      )}
-
-      <div className="total-bar">
-        <span>{fmtHours(t.hours)}</span>
-        <strong>{fmtMoney(t.workTotal, settings.currency)}</strong>
+        <div>
+          <div className="stat-label">Earned</div>
+          <div className="stat-value">{money(t.workTotal)}</div>
+        </div>
       </div>
 
       {sorted.length === 0 ? (
-        <p className="empty">No hours yet. Tap “Type in hours” or take a photo of your notebook.</p>
+        <EmptyState icon={<Clock size={44} />} title="No hours yet" message="Tap “Add hours”, or take a photo of your notebook page." />
       ) : (
-        <ul className="list">
-          {sorted.map((e) => (
-            <li key={e.id}>
-              <button className="row" onClick={() => !locked && setEditing(e)} disabled={locked}>
-                <div className="row-main">
-                  <div className="row-title">{fmtDate(e.date)}</div>
-                  <div className="row-desc">{e.description || <em>No description</em>}</div>
-                </div>
-                <div className="row-side">
-                  <div className="row-hours">{fmtHours(e.hours)}</div>
-                  <div className="row-amount">{fmtMoney(entryAmount(e, settings), settings.currency)}</div>
-                </div>
-              </button>
-            </li>
-          ))}
-        </ul>
+        [...months.entries()].map(([month, entries]) => (
+          <Section key={month} header={new Date(month + "-01T12:00").toLocaleDateString(undefined, { month: "long", year: "numeric" })}>
+            {entries.map((e) => (
+              <Row
+                key={e.id}
+                title={fmtDate(e.date, { weekday: "long", day: "numeric", month: "short" })}
+                subtitle={e.description || "No description"}
+                detail={
+                  <span className="two-line">
+                    <strong>{fmtHours(e.hours)}</strong>
+                    <span>{money(entryAmount(e, settings))}</span>
+                  </span>
+                }
+                chevron
+                onClick={() => setEditing(e)}
+              />
+            ))}
+          </Section>
+        ))
       )}
 
       {editing && (
@@ -66,7 +81,7 @@ export function HoursScreen({ statement, action }: { statement: Statement; actio
           statementId={statement.id}
           settings={settings}
           onClose={() => setEditing(null)}
-          onSaved={(msg) => toast.show(msg)}
+          onSaved={toast.show}
         />
       )}
       {scanFiles && (
@@ -75,7 +90,7 @@ export function HoursScreen({ statement, action }: { statement: Statement; actio
           statementId={statement.id}
           settings={settings}
           onClose={() => setScanFiles(null)}
-          onSaved={(n) => toast.show(`${n} line${n === 1 ? "" : "s"} added ✓`)}
+          onSaved={(n) => toast.show(`${n} line${n === 1 ? "" : "s"} added`)}
         />
       )}
       {toast.node}
@@ -105,80 +120,45 @@ function WorkForm({
   const h = parseAmount(hours);
   const rate = entry?.rate ?? rateFor(date, settings.rates);
 
-  async function save(another: boolean) {
+  async function save() {
     if (!date) return setError("Please choose the date.");
-    if (!(h > 0) || h > 24) return setError("Please enter the number of hours (for example 3 or 2.5).");
+    if (!(h > 0) || h > 24) return setError("Please enter the number of hours, for example 3 or 2.5.");
     if (entry) {
       await db.work.update(entry.id, { date, hours: h, description: desc.trim() });
     } else {
-      await db.work.add({
-        id: newId(),
-        statementId,
-        date,
-        hours: h,
-        description: desc.trim(),
-        source: "typed",
-        createdAt: Date.now(),
-      });
+      await db.work.add({ id: newId(), statementId, date, hours: h, description: desc.trim(), source: "typed", createdAt: Date.now() });
     }
-    onSaved("Saved ✓");
-    if (another) {
-      setHours("");
-      setDesc("");
-      setError("");
-    } else onClose();
+    onSaved(entry ? "Saved" : "Hours added");
+    onClose();
   }
 
   return (
-    <Modal
-      title={entry ? "Change hours" : "Add hours"}
-      onClose={onClose}
-      footer={
-        <>
-          {!entry && (
-            <button className="btn btn-ghost" onClick={() => save(true)}>
-              Save & add another
-            </button>
-          )}
-          <button className="btn btn-primary" onClick={() => save(false)}>
-            Save
-          </button>
-        </>
-      }
-    >
-      <label className="field">
-        <span>Date</span>
-        <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-      </label>
-      <div className="field">
-        <span>Number of hours</span>
-        <HoursInput value={hours} onChange={setHours} />
-      </div>
-      <label className="field">
-        <span>What did you do?</span>
-        <textarea
-          className="input"
-          rows={3}
-          value={desc}
-          onChange={(e) => setDesc(e.target.value)}
-          placeholder="e.g. Cleaning, ironing, shopping"
-        />
-      </label>
+    <Sheet title={entry ? "Edit hours" : "Add hours"} onClose={onClose} action={save} actionLabel={entry ? "Save" : "Add"}>
+      <HoursInput value={hours} onChange={setHours} />
+      <Section>
+        <FieldRow label="Date">
+          <input className="plain-input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </FieldRow>
+        <li className="p-list-row field-row field-stack">
+          <span className="field-label">What did you do?</span>
+          <textarea className="plain-input" rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="e.g. cleaning, ironing, shopping" />
+        </li>
+      </Section>
       {h > 0 && (
-        <p className="hint">
+        <p className="calc">
           {fmtHours(h)} × {fmtMoney(rate, settings.currency)} = <strong>{fmtMoney(h * rate, settings.currency)}</strong>
         </p>
       )}
       {error && <p className="error">{error}</p>}
       {entry && (
-        <button className="btn btn-danger-ghost" onClick={() => setAskDelete(true)}>
-          Delete this line
-        </button>
+        <Section>
+          <Row className="destructive-row" icon={<Trash size={18} weight="bold" />} iconColor="var(--p-sys-red)" title="Delete these hours" onClick={() => setAskDelete(true)} />
+        </Section>
       )}
       {askDelete && entry && (
-        <Confirm
-          title="Delete?"
-          message={`Delete ${fmtHours(entry.hours)} on ${fmtDate(entry.date)}?`}
+        <Alert
+          title="Delete these hours?"
+          message={`${fmtHours(entry.hours)} on ${fmtDate(entry.date)}`}
           yes="Delete"
           danger
           onNo={() => setAskDelete(false)}
@@ -189,7 +169,7 @@ function WorkForm({
           }}
         />
       )}
-    </Modal>
+    </Sheet>
   );
 }
 
@@ -233,8 +213,7 @@ function NotebookScan({
           ids.push(photo.id);
           const res = await scanNotebook(photo.blob, settings.accessCode);
           if (res.entries.length === 0 && res.note) errs.push(`Page ${i + 1}: ${res.note}`);
-          for (const e of res.entries)
-            all.push({ ...e, key: newId(), keep: true, hoursText: String(e.hours), photoId: photo.id });
+          for (const e of res.entries) all.push({ ...e, key: newId(), keep: true, hoursText: String(e.hours), photoId: photo.id });
         } catch (err) {
           const code = err instanceof ScanError ? err.code : "unreadable";
           errs.push(`Page ${i + 1}: ${scanErrorText[code] ?? scanErrorText.unreadable}`);
@@ -251,9 +230,7 @@ function NotebookScan({
     };
   }, [files, settings.accessCode]);
 
-  const update = (key: string, patch: Partial<ReviewLine>) =>
-    setLines((ls) => ls!.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-
+  const update = (key: string, patch: Partial<ReviewLine>) => setLines((ls) => ls!.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const kept = (lines ?? []).filter((l) => l.keep);
   const invalid = kept.some((l) => !l.date || !(parseAmount(l.hoursText) > 0));
 
@@ -276,40 +253,21 @@ function NotebookScan({
   }
 
   async function cancel() {
-    // Nothing was added: don't keep the photos.
     if (photoIds.length) await db.photos.bulkDelete(photoIds);
     onClose();
   }
 
   if (!lines) {
     return (
-      <Modal title="Reading your notebook" onClose={cancel}>
-        <Spinner
-          text={
-            files.length > 1
-              ? `Reading page ${progress} of ${files.length}… This can take up to a minute per page.`
-              : "Reading your page… This can take up to a minute."
-          }
-        />
-      </Modal>
+      <Sheet title="Reading notebook" onClose={cancel}>
+        <Spinner text={files.length > 1 ? `Reading page ${progress} of ${files.length}…` : "Reading your page…"} />
+        <p className="hint center">This can take up to a minute.</p>
+      </Sheet>
     );
   }
 
   return (
-    <Modal
-      title="Check the lines"
-      onClose={cancel}
-      footer={
-        <>
-          <button className="btn btn-ghost" onClick={cancel}>
-            Cancel
-          </button>
-          <button className="btn btn-primary" disabled={kept.length === 0 || invalid} onClick={addAll}>
-            Add {kept.length} line{kept.length === 1 ? "" : "s"}
-          </button>
-        </>
-      }
-    >
+    <Sheet title="Check the lines" onClose={cancel} action={addAll} actionLabel={`Add ${kept.length}`} actionDisabled={kept.length === 0 || invalid}>
       {problems.map((p) => (
         <p key={p} className="error">
           {p}
@@ -317,59 +275,48 @@ function NotebookScan({
       ))}
       {lines.length > 0 && (
         <p className="hint">
-          Please compare with your notebook. Lines in <span className="unsure-tag">yellow</span> were hard to read.
-          Untick a line to leave it out.
+          Compare with your notebook. Lines marked <WarningCircle size={16} weight="fill" className="inline-icon warn-icon" /> were hard to read.
         </p>
       )}
-      <div className="photo-strip">
-        {photoIds.map((id, i) => (
-          <button key={id} className="btn btn-small" onClick={() => setViewing(id)}>
-            See page {i + 1}
-          </button>
-        ))}
-      </div>
-      <div className="review-list">
-        {lines.map((l) => {
-          const h = parseAmount(l.hoursText);
-          const rate = rateFor(l.date, settings.rates);
-          return (
-            <div key={l.key} className={`review ${l.unsure ? "review-unsure" : ""} ${l.keep ? "" : "review-off"}`}>
-              <label className="review-keep">
-                <input type="checkbox" checked={l.keep} onChange={(e) => update(l.key, { keep: e.target.checked })} />
-                <span>Keep</span>
-              </label>
-              <div className="review-fields">
-                <div className="review-top">
-                  <input
-                    className="input"
-                    type="date"
-                    value={l.date}
-                    onChange={(e) => update(l.key, { date: e.target.value })}
-                  />
-                  <input
-                    className="input input-small"
-                    inputMode="decimal"
-                    value={l.hoursText}
-                    onChange={(e) => update(l.key, { hoursText: e.target.value })}
-                    aria-label="Hours"
-                  />
-                  <span className="unit">h</span>
-                </div>
-                <textarea
-                  className="input"
-                  rows={2}
-                  value={l.description}
-                  onChange={(e) => update(l.key, { description: e.target.value })}
-                />
-                {h > 0 && <div className="hint">{fmtMoney(h * rate, settings.currency)}</div>}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      {lines.length === 0 && problems.length === 0 && <p className="empty">No lines were found on this page.</p>}
+      {photoIds.length > 0 && (
+        <div className="photo-strip">
+          {photoIds.map((id, i) => (
+            <button key={id} className="p-button p-button-touch p-button-touch-small p-button-default" onClick={() => setViewing(id)}>
+              See page {i + 1}
+            </button>
+          ))}
+        </div>
+      )}
+      {lines.map((l) => {
+        const h = parseAmount(l.hoursText);
+        return (
+          <Section key={l.key} className={`${l.unsure ? "unsure" : ""} ${l.keep ? "" : "off"}`}>
+            <li className="p-list-row">
+              <span className="p-list-label">
+                <span className="p-list-title">
+                  {l.unsure && <WarningCircle size={18} weight="fill" className="inline-icon warn-icon" />} {l.keep ? "Add this line" : "Left out"}
+                </span>
+              </span>
+              <span className="push-right">
+                <Switch checked={l.keep} onChange={(v) => update(l.key, { keep: v })} label="Keep this line" />
+              </span>
+            </li>
+            <FieldRow label="Date">
+              <input className="plain-input" type="date" value={l.date} onChange={(e) => update(l.key, { date: e.target.value })} />
+            </FieldRow>
+            <FieldRow label="Hours">
+              <input className="plain-input" inputMode="decimal" value={l.hoursText} onChange={(e) => update(l.key, { hoursText: e.target.value })} />
+            </FieldRow>
+            <li className="p-list-row field-row field-stack">
+              <span className="field-label">What was done</span>
+              <textarea className="plain-input" rows={2} value={l.description} onChange={(e) => update(l.key, { description: e.target.value })} />
+            </li>
+            {h > 0 && <Row title="Amount" detail={fmtMoney(h * rateFor(l.date, settings.rates), settings.currency)} />}
+          </Section>
+        );
+      })}
+      {lines.length === 0 && problems.length === 0 && <p className="hint center">No lines were found on this page.</p>}
       {viewing && <PhotoViewer photoId={viewing} onClose={() => setViewing(null)} />}
-    </Modal>
+    </Sheet>
   );
 }
-
