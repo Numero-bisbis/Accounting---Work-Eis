@@ -1,0 +1,117 @@
+import { db, newId, type Photo } from "./db";
+import { todayISO } from "./util";
+
+/** Shrinks a phone photo so it stores and uploads quickly, keeping it readable. */
+export async function compressImage(file: Blob, maxSide: number): Promise<Blob> {
+  const bitmap = await loadBitmap(file);
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const w = Math.round(bitmap.width * scale);
+  const h = Math.round(bitmap.height * scale);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(bitmap as CanvasImageSource, 0, 0, w, h);
+  if ("close" in bitmap) (bitmap as ImageBitmap).close();
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("compress failed"))), "image/jpeg", 0.82),
+  );
+}
+
+async function loadBitmap(file: Blob): Promise<ImageBitmap | HTMLImageElement> {
+  if ("createImageBitmap" in window) {
+    try {
+      return await createImageBitmap(file);
+    } catch {
+      /* fall back below */
+    }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img;
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+export async function storePhoto(file: Blob, kind: Photo["kind"]): Promise<Photo> {
+  const blob = await compressImage(file, kind === "notebook" ? 2000 : 1600);
+  const photo: Photo = { id: newId(), blob, kind, createdAt: Date.now() };
+  await db.photos.add(photo);
+  return photo;
+}
+
+export function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+export function blobToDataURL(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+export interface NotebookLine {
+  date: string;
+  hours: number;
+  description: string;
+  unsure: boolean;
+}
+export interface ReceiptRead {
+  merchant: string;
+  date: string;
+  total: number;
+  currency: string;
+  unsure: boolean;
+  note: string;
+}
+
+export class ScanError extends Error {
+  constructor(public code: string) {
+    super(code);
+  }
+}
+
+export const scanErrorText: Record<string, string> = {
+  wrong_code: "The photo reader needs the access code. Ask your helper to put it in Settings.",
+  not_configured: "The photo reader isn't switched on yet. You can still type everything in.",
+  unreadable: "Sorry, the photo couldn't be read. Try a clearer photo, or type it in.",
+  busy: "The photo reader is busy. Please try again in a minute.",
+  offline: "No internet connection. The photo is saved; you can type the details in.",
+  too_big: "The photo is too large. Please try again.",
+};
+
+async function scan<T>(kind: "notebook" | "receipt", blob: Blob, accessCode: string): Promise<T> {
+  if (!navigator.onLine) throw new ScanError("offline");
+  const image = await blobToBase64(blob);
+  let res: Response;
+  try {
+    res = await fetch("/api/scan", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-access-code": accessCode },
+      body: JSON.stringify({ kind, image, mediaType: "image/jpeg", today: todayISO() }),
+    });
+  } catch {
+    throw new ScanError("offline");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ScanError(data.error ?? "unreadable");
+  return data.result as T;
+}
+
+export const scanNotebook = (blob: Blob, code: string) =>
+  scan<{ entries: NotebookLine[]; note: string }>("notebook", blob, code);
+export const scanReceipt = (blob: Blob, code: string) => scan<ReceiptRead>("receipt", blob, code);
