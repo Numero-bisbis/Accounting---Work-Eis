@@ -1117,3 +1117,35 @@ select.plain-input {
   color: var(--text);
   font-weight: 600;
 }
+
+/* Review cards that still need something */
+.bad .p-list {
+  box-shadow: inset 0 0 0 2px var(--red);
+}
+
+.bad-text {
+  color: #c4161c;
+  font-weight: 600;
+}
+
+.error-btn {
+  display: block;
+  width: calc(100% - 32px);
+  border: 0;
+  text-align: left;
+  font-weight: 600;
+}
+
+.flash .p-list {
+  animation: flash 1.2s ease;
+}
+
+@keyframes flash {
+  0%, 60% { background: #ffe1df; }
+  100% { background: var(--card); }
+}
+
+.grow-text {
+  overflow: hidden;
+  min-height: 2.6em;
+}

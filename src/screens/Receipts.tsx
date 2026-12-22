@@ -4,7 +4,7 @@ import { db, invoiceTitle, newId, type Expense, type Settings, type Statement } 
 import { useBlobURL, useSettings, useStatementItems } from "../hooks";
 import { scanErrorText, scanReceipts, ScanError, storePhoto, type ReceiptRead } from "../photos";
 import { byDate, fmtDate, fmtMoney, parseAmount, round2, todayISO, totals } from "../util";
-import { Alert, EmptyState, FieldRow, NavBar, PhotoThumb, PhotoViewer, Row, Section, Sheet, Spinner, Switch, useToast, usePhotoPicker } from "../components/ui";
+import { Alert, EmptyState, FieldRow, NavBar, PhotoThumb, PhotoViewer, Row, Section, Sheet, Spinner, Switch, cleanDate, showLine, useToast, usePhotoPicker } from "../components/ui";
 
 export function ReceiptsScreen({ statement, action, files }: { statement: Statement; action?: string; files?: File[] }) {
   const settings = useSettings();
@@ -146,7 +146,7 @@ function ReceiptScan({
                 ...x,
                 key: newId(),
                 keep: true,
-                date: x.date || todayISO(),
+                date: cleanDate(x.date) || todayISO(),
                 amountText: x.total > 0 ? x.total.toFixed(2) : "",
               })),
             );
@@ -177,10 +177,16 @@ function ReceiptScan({
 
   const update = (key: string, patch: Partial<Found>) => setFound((fs) => fs!.map((f) => (f.key === key ? { ...f, ...patch } : f)));
   const kept = (found ?? []).filter((f) => f.keep);
-  const invalid = kept.some((f) => !(parseAmount(f.amountText) > 0) || !f.date);
+  const receiptProblem = (f: Found) =>
+    !(parseAmount(f.amountText) > 0) ? "Type the amount, or switch this receipt off." : !f.date ? "Add the date, or switch this receipt off." : "";
+  const blocked = kept.filter((f) => receiptProblem(f));
   const sum = round2(kept.reduce((a, f) => a + (parseAmount(f.amountText) || 0), 0));
 
   async function save() {
+    if (blocked.length) {
+      showLine(`receipt-${blocked[0].key}`);
+      return;
+    }
     const now = Date.now();
     await db.expenses.bulkAdd(
       kept.map((f, i) => ({
@@ -210,9 +216,14 @@ function ReceiptScan({
   }
 
   return (
-    <Sheet title="Check receipts" onClose={cancel} action={save} actionLabel={`Add ${kept.length}`} actionDisabled={kept.length === 0 || invalid}>
+    <Sheet title="Check receipts" onClose={cancel} action={save} actionLabel={`Add ${kept.length}`} actionDisabled={kept.length === 0}>
       {url && <img className="receipt-preview" src={url} alt="Receipt photo" onClick={() => setViewing(true)} />}
       {problem && <p className="error">{problem}</p>}
+      {blocked.length > 0 && found.length > 1 && (
+        <button className="error error-btn" onClick={() => showLine(`receipt-${blocked[0].key}`)}>
+          {blocked.length === 1 ? "1 receipt needs" : `${blocked.length} receipts need`} an amount before you can add them. Tap to see {blocked.length === 1 ? "it" : "the first one"}.
+        </button>
+      )}
       {found.length > 1 && (
         <p className="hint center">
           {found.length} receipts found in this photo{more}. Total: <strong>{fmtMoney(sum, settings.currency)}</strong>
@@ -224,10 +235,13 @@ function ReceiptScan({
         return (
           <Section
             key={f.key}
+            id={`receipt-${f.key}`}
             header={found.length > 1 ? `Receipt ${i + 1}` : undefined}
-            className={`${f.unsure ? "unsure" : ""} ${f.keep ? "" : "off"}`}
+            className={`${f.keep && receiptProblem(f) ? "bad" : f.unsure ? "unsure" : ""} ${f.keep ? "" : "off"}`}
             footer={
-              f.unsure ? (
+              f.keep && receiptProblem(f) && found.length > 1 ? (
+                <span className="bad-text">{receiptProblem(f)}</span>
+              ) : f.unsure ? (
                 <span className="warn-text">
                   <WarningCircle size={16} weight="fill" className="inline-icon" /> Please check the amount: it was hard to read.
                 </span>
