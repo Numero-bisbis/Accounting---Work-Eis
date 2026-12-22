@@ -20,9 +20,9 @@ export function NavBar({ title, subtitle, leading, trailing }: { title: string; 
 }
 
 /** Grouped, inset list section with an optional header and footer. */
-export function Section({ header, footer, children, className = "" }: { header?: ReactNode; footer?: ReactNode; children: ReactNode; className?: string }) {
+export function Section({ header, footer, children, className = "", id }: { header?: ReactNode; footer?: ReactNode; children: ReactNode; className?: string; id?: string }) {
   return (
-    <section className={`section ${className}`}>
+    <section className={`section ${className}`} id={id}>
       {header && <div className="p-list-touch-header">{header}</div>}
       <ul className="p-list p-list-touch p-list-inset">{children}</ul>
       {footer && <div className="p-list-touch-footer">{footer}</div>}
@@ -307,4 +307,41 @@ export function FieldRow({ label, children }: { label: string; children: ReactNo
       <span className="field-input">{children}</span>
     </li>
   );
+}
+
+/** Text box that grows with its text, so nothing is hidden. */
+export function GrowText({ value, onChange, rows = 2, placeholder }: { value: string; onChange: (v: string) => void; rows?: number; placeholder?: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+  return <textarea ref={ref} className="plain-input grow-text" rows={rows} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
+}
+
+/** Valid YYYY-MM-DD, or a best effort from D/M/Y; empty string when unknown. */
+export function cleanDate(d: string): string {
+  const s = (d || "").trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (!m) {
+    const e = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
+    if (e) m = [s, e[3].length === 2 ? `20${e[3]}` : e[3], e[2], e[1]];
+  }
+  if (!m) return "";
+  const [y, mo, da] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const dt = new Date(Date.UTC(y, mo - 1, da));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== da) return "";
+  return `${y}-${String(mo).padStart(2, "0")}-${String(da).padStart(2, "0")}`;
+}
+
+/** Scroll a review card into view and flash it. */
+export function showLine(id: string) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.classList.remove("flash");
+  void el.offsetWidth;
+  el.classList.add("flash");
 }

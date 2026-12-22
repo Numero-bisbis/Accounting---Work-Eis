@@ -4,7 +4,7 @@ import { db, invoiceTitle, newId, type Settings, type Statement, type WorkEntry 
 import { useSettings, useStatementItems } from "../hooks";
 import { scanErrorText, scanNotebook, ScanError, storePhoto, type NotebookLine } from "../photos";
 import { byDate, entryAmount, fmtDate, fmtHours, fmtMoney, parseAmount, rateFor, todayISO, totals } from "../util";
-import { Alert, EmptyState, FieldRow, HoursInput, NavBar, PhotoViewer, Row, Section, Sheet, Spinner, Switch, useToast, usePhotoPicker } from "../components/ui";
+import { Alert, EmptyState, FieldRow, HoursInput, NavBar, PhotoViewer, Row, Section, Sheet, Spinner, Switch, GrowText, cleanDate, showLine, useToast, usePhotoPicker } from "../components/ui";
 
 export function HoursScreen({ statement, action, files }: { statement: Statement; action?: string; files?: File[] }) {
   const settings = useSettings();
@@ -141,7 +141,7 @@ function WorkForm({
         </FieldRow>
         <li className="p-list-row field-row field-stack">
           <span className="field-label">What did you do?</span>
-          <textarea className="plain-input" rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="e.g. cleaning, ironing, shopping" />
+          <GrowText rows={3} value={desc} onChange={setDesc} placeholder="e.g. cleaning, ironing, shopping" />
         </li>
       </Section>
       {h > 0 && (
@@ -213,14 +213,17 @@ function NotebookScan({
           ids.push(photo.id);
           const res = await scanNotebook(photo.blob, settings.accessCode);
           if (res.entries.length === 0 && res.note) errs.push(`Page ${i + 1}: ${res.note}`);
-          for (const e of res.entries) all.push({ ...e, key: newId(), keep: true, hoursText: String(e.hours), photoId: photo.id });
+          for (const e of res.entries) {
+            const date = cleanDate(e.date);
+            all.push({ ...e, date, unsure: e.unsure || !date || !(e.hours > 0), key: newId(), keep: true, hoursText: e.hours > 0 ? String(e.hours) : "", photoId: photo.id });
+          }
         } catch (err) {
           const code = err instanceof ScanError ? err.code : "unreadable";
           errs.push(`Page ${i + 1}: ${scanErrorText[code] ?? scanErrorText.unreadable}`);
         }
       }
       if (cancelled) return;
-      all.sort((a, b) => a.date.localeCompare(b.date));
+      all.sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
       setPhotoIds(ids);
       setProblems(errs);
       setLines(all);
@@ -232,9 +235,21 @@ function NotebookScan({
 
   const update = (key: string, patch: Partial<ReviewLine>) => setLines((ls) => ls!.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const kept = (lines ?? []).filter((l) => l.keep);
-  const invalid = kept.some((l) => !l.date || !(parseAmount(l.hoursText) > 0));
+  const lineProblem = (l: ReviewLine) =>
+    !l.date && !(parseAmount(l.hoursText) > 0)
+      ? "Add the date and the hours, or switch this line off."
+      : !l.date
+        ? "Add the date, or switch this line off."
+        : !(parseAmount(l.hoursText) > 0)
+          ? "Add the hours, or switch this line off."
+          : "";
+  const blocked = kept.filter((l) => lineProblem(l));
 
   async function addAll() {
+    if (blocked.length) {
+      showLine(`line-${blocked[0].key}`);
+      return;
+    }
     const now = Date.now();
     await db.work.bulkAdd(
       kept.map((l, i) => ({
@@ -267,12 +282,17 @@ function NotebookScan({
   }
 
   return (
-    <Sheet title="Check the lines" onClose={cancel} action={addAll} actionLabel={`Add ${kept.length}`} actionDisabled={kept.length === 0 || invalid}>
+    <Sheet title="Check the lines" onClose={cancel} action={addAll} actionLabel={`Add ${kept.length}`} actionDisabled={kept.length === 0}>
       {problems.map((p) => (
         <p key={p} className="error">
           {p}
         </p>
       ))}
+      {blocked.length > 0 && (
+        <button className="error error-btn" onClick={() => showLine(`line-${blocked[0].key}`)}>
+          {blocked.length === 1 ? "1 line needs" : `${blocked.length} lines need`} a date or hours before you can add them. Tap to see {blocked.length === 1 ? "it" : "the first one"}.
+        </button>
+      )}
       {lines.length > 0 && (
         <p className="hint">
           Compare with your notebook. Lines marked <WarningCircle size={16} weight="fill" className="inline-icon warn-icon" /> were hard to read.
@@ -289,8 +309,14 @@ function NotebookScan({
       )}
       {lines.map((l) => {
         const h = parseAmount(l.hoursText);
+        const problem = l.keep ? lineProblem(l) : "";
         return (
-          <Section key={l.key} className={`${l.unsure ? "unsure" : ""} ${l.keep ? "" : "off"}`}>
+          <Section
+            key={l.key}
+            id={`line-${l.key}`}
+            className={`${problem ? "bad" : l.unsure ? "unsure" : ""} ${l.keep ? "" : "off"}`}
+            footer={problem ? <span className="bad-text">{problem}</span> : undefined}
+          >
             <li className="p-list-row">
               <span className="p-list-label">
                 <span className="p-list-title">
@@ -305,11 +331,11 @@ function NotebookScan({
               <input className="plain-input" type="date" value={l.date} onChange={(e) => update(l.key, { date: e.target.value })} />
             </FieldRow>
             <FieldRow label="Hours">
-              <input className="plain-input" inputMode="decimal" value={l.hoursText} onChange={(e) => update(l.key, { hoursText: e.target.value })} />
+              <input className="plain-input" inputMode="decimal" value={l.hoursText} placeholder="Hours?" onChange={(e) => update(l.key, { hoursText: e.target.value })} />
             </FieldRow>
             <li className="p-list-row field-row field-stack">
               <span className="field-label">What was done</span>
-              <textarea className="plain-input" rows={2} value={l.description} onChange={(e) => update(l.key, { description: e.target.value })} />
+              <GrowText value={l.description} onChange={(v) => update(l.key, { description: v })} />
             </li>
             {h > 0 && <Row title="Amount" detail={fmtMoney(h * rateFor(l.date, settings.rates), settings.currency)} />}
           </Section>
